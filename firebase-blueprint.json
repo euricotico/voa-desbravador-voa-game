@@ -14,13 +14,13 @@
         },
         "playerName": {
           "type": "string",
-          "description": "Display name chosen by the player for the club ranking.",
+          "description": "Display name chosen by the player on registration; immutable for players after creation and editable only by the club admin.",
           "minLength": 2,
           "maxLength": 32
         },
         "unit": {
           "type": "string",
-          "description": "Pathfinder club unit (or Diretoria) that the player belongs to.",
+          "description": "Pathfinder club unit (or Diretoria); immutable for players after creation and editable only by the club admin.",
           "enum": [
             "Leões",
             "Linces",

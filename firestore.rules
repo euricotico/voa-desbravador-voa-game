@@ -32,12 +32,19 @@ service cloud.firestore {
       return isVerifiedUser() && request.auth.uid == ownerId;
     }
 
+    // Single bootstrapped club administrator (verified email required to prevent spoofing)
+    function isAdmin() {
+      return isVerifiedUser() &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'euricotico@gmail.com';
+    }
+
     function isValidUnit(unit) {
       return unit in ['Leões', 'Linces', 'Leopardos', 'Harpias', 'Águias', 'Panteras', 'Diretoria'];
     }
 
     // Standalone Validation Blueprint called on both create and update
-    function isValidLeaderboardEntry(data) {
+    function isValidLeaderboardEntry(data, entryId) {
       return data.keys().hasAll([
           'uid',
           'playerName',
@@ -64,7 +71,7 @@ service cloud.firestore {
         ]) &&
         data.uid is string &&
         isValidId(data.uid) &&
-        data.uid == request.auth.uid &&
+        data.uid == entryId &&
         data.playerName is string &&
         data.playerName.size() >= 2 &&
         data.playerName.size() <= 32 &&
@@ -87,10 +94,16 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    function hasImmutableLeaderboardFields() {
+    function hasImmutableBaseFields() {
       return incoming().uid == existing().uid &&
         incoming().visibility == existing().visibility &&
         incoming().createdAt == existing().createdAt;
+    }
+
+    function hasImmutablePlayerIdentityFields() {
+      return hasImmutableBaseFields() &&
+        incoming().playerName == existing().playerName &&
+        incoming().unit == existing().unit;
     }
 
     function hasMonotonicProgress() {
@@ -107,45 +120,51 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(entryId) && (resource == null || existing().visibility == 'public');
       allow list: if isSignedIn() && existing().visibility == 'public';
 
-      // Create: verified owner creating their own UID-keyed document with server timestamps
+      // Create: verified owner registers once with their own UID-keyed document and server timestamps
       allow create: if isVerifiedOwner(entryId) &&
         isValidId(entryId) &&
-        isValidLeaderboardEntry(incoming()) &&
+        isValidLeaderboardEntry(incoming(), entryId) &&
+        incoming().uid == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
 
-      // Update: Auth + Validation Blueprint + Action-Based affectedKeys + immutability + server time
-      allow update: if isVerifiedOwner(entryId) &&
+      // Update: Auth First -> Validation Blueprint -> Tiered RBAC (Admin edits; regular owners sync monotonic gameplay stats only)
+      allow update: if isVerifiedUser() &&
         isValidId(entryId) &&
-        isValidLeaderboardEntry(incoming()) &&
-        hasImmutableLeaderboardFields() &&
-        hasMonotonicProgress() &&
+        isValidLeaderboardEntry(incoming(), entryId) &&
+        hasImmutableBaseFields() &&
         incoming().updatedAt == request.time &&
         (
-          // Action 1: Update player display name and/or club unit
-          incoming().diff(existing()).affectedKeys().hasOnly(['playerName', 'unit', 'updatedAt']) ||
-          // Action 2: Sync new best score and unlocked achievements
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'bestScore',
-            'completedLevelsCount',
-            'specialtiesCount',
-            'excellenceUnlocked',
-            'updatedAt'
-          ]) ||
-          // Action 3: Combined profile + score sync
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'playerName',
-            'unit',
-            'bestScore',
-            'completedLevelsCount',
-            'specialtiesCount',
-            'excellenceUnlocked',
-            'updatedAt'
-          ])
+          // Tier 1 (Bootstrapped Club Admin): Can edit any ranking entry's name, unit, and stats
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'playerName',
+              'unit',
+              'bestScore',
+              'completedLevelsCount',
+              'specialtiesCount',
+              'excellenceUnlocked',
+              'updatedAt'
+            ])
+          ) ||
+          // Tier 2 (Regular Verified Owner): Automatic monotonic score/progress sync only (cannot edit name or unit)
+          (
+            isVerifiedOwner(entryId) &&
+            hasImmutablePlayerIdentityFields() &&
+            hasMonotonicProgress() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'bestScore',
+              'completedLevelsCount',
+              'specialtiesCount',
+              'excellenceUnlocked',
+              'updatedAt'
+            ])
+          )
         );
 
-      // Delete: verified owner can remove their own entry from the leaderboard
-      allow delete: if isVerifiedOwner(entryId) && isValidId(entryId);
+      // Delete: Exclusively allowed for the verified club administrator
+      allow delete: if isAdmin() && isValidId(entryId);
     }
   }
 }
