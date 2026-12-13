@@ -2,9 +2,10 @@
   "appId": "com.patinhovoador.game",
   "appName": "Voa Desbravador",
   "webDir": "dist",
-  "bundledWebRuntime": false,
-  "android": {
-    "backgroundColor": "#1B4332",
-    "allowMixedContent": false
+  "plugins": {
+    "FirebaseAuthentication": {
+      "skipNativeAuth": false,
+      "providers": ["google.com"]
+    }
   }
 }
